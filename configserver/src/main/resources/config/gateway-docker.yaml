@@ -1,0 +1,119 @@
+#spring:
+#
+#  cloud:
+#    gateway:
+#      routes:
+#        - id: product-service
+#          uri: lb://PRODUCT # we are letting the gateway to fetch the available instances of "product" unique identifier from the eureka and lb means load balanced so gateway uses round-robin or something to use the low-traffic product instance
+#          predicates:
+#            - Path=/products/**
+#          filters:
+#            - "RewritePath=/products(?<segment>/?.*), /api/products${segment}"
+#        - id: user-service
+#          uri: lb://USER-SERVICE #http://localhost:8082
+#          predicates:
+#            - Path=/api/users/**
+#        - id: order-service
+#          uri: lb://ORDER
+#          predicates:
+#            - Path=/api/orders/**, /api/cart/**
+#        - id: eureka-server
+#          uri: http://localhost:8761
+#          predicates:
+#            - Path=/eureka/main
+#          filters:
+#            - SetPath=/ # means if the browser hit the "http://localhost:8080/eureka/main" then redirection happens to "http://localhost:8761"(uri) and not "http://localhost:8761/eureka/main", so path wont be appended here unlike in above cases because setting the path with SetPath as /
+#        - id: eureka-server-static
+#          uri: http://localhost:8761
+#          predicates:
+#            - Path=/eureka/** # to load the static css files
+
+#but using lb is giving us an error because: Why order resolved prudhvi.mshome.net from eureka when making the restclient call to product or user-service while gateway failed with UnknownHostException:
+#order uses blocking Java (InetAddress.getByName): Your RestClient inside order runs on Spring MVC / Tomcat using standard java.net.http.HttpClient, which delegates hostname lookup to the Windows OS DNS / NetBIOS / LLMNR resolver. Windows natively knows its own .mshome.net virtual adapter hostname (prudhvi.mshome.net), so order resolves it to an IP and connects cleanly.
+#gateway uses non-blocking Netty (DnsNameResolver): Spring Cloud Gateway runs on reactive Netty, which bypasses the Windows OS resolver and sends raw UDP DNS packets directly to your router/ISP DNS server (io.netty.resolver.dns.DnsResolveContext). Your router's DNS server has no idea what prudhvi.mshome.net is and replies NXDOMAIN, causing Netty to throw UnknownHostException.
+#so we add eureka:
+#  instance:
+#    prefer-ip-address: true
+#    ip-address: 127.0.0.1 for all the ymls of services in the config server so gateway with "lb" stops non-blocking dns lookup: 127.0.0.1 is the universal IPv4 loopback address (localhost) reserved by networking standards (RFC 1122) to point directly back to your own computer without leaving your network card.
+#In your Spring microservices setup, using 127.0.0.1 specifically solves two problems:
+#Why not another IP address (like 192.168.x.x or 172.x.x.x)?
+#Your Windows machine has multiple virtual network adapters (Wi-Fi, Ethernet, Hyper-V/WSL vEthernet), and their IP addresses change whenever you switch Wi-Fi networks, disconnect, or reboot.
+#Worse, if you only set eureka.instance.prefer-ip-address: true without ip-address: 127.0.0.1, Spring Cloud automatically picks the first non-loopback IP it finds—which on Windows is often your Hyper-V/WSL virtual switch IP (172.x.x.x), causing connection timeouts or unstable routing.
+#127.0.0.1 is permanently bound to your local machine and never changes, regardless of your internet or Wi-Fi state.
+#Why 127.0.0.1 instead of localhost or prudhvi.mshome.net?
+#127.0.0.1 is already a raw numeric IP address, so Netty inside Spring Cloud Gateway connects straight to the TCP socket on port 8081/8082/8083 with zero DNS lookup—completely bypassing the UnknownHostException caused by prudhvi.mshome.net.
+# after adding the above properties also the eureak registers like prudhvi.mshome.net:<service-name>:<port> but at least when gateway looks up with lb in place, our services will be found
+
+
+
+#  lb stands for Load Balancer (specifically Spring Cloud LoadBalancer). below the eureka client configuration is also done.
+#When you write uri: lb://PRODUCT-SERVICE in Spring Cloud Gateway, the lb:// scheme tells the gateway not to treat PRODUCT-SERVICE as a literal web domain, but instead to:
+#  Look up the service name (PRODUCT-SERVICE) in your Eureka registry to get the list of all currently running instances (their IP addresses and ports).
+#  Pick one instance using a load-balancing strategy (round-robin by default) if multiple instances of that microservice are running.
+#  Rewrite the URI behind the scenes to the actual host and port (for example, [http://127.0.0.1:8081](http://127.0.0.1:8081)) before forwarding the HTTP request.
+
+
+#logging:
+#  level:
+#    root: info
+#    org.springframework.cloud.gateway.route.RouteDefinitionLocator: INFO
+#    org.springframework.cloud.gateway: TRACE
+
+#eureka:
+#  client:
+#    serviceUrl:
+#      defaultZone: http://localhost:8761/eureka/ not required in general services automatically registers with eureka when eureka client dependency added in the pom
+
+#eureka server registration configuration is not required as a project can identify eureka if it runs in the same network (localhost here)
+#but required when dockerizing and only if you want to see your gateway in the eureka ui and for other services to communicate with gateway and that is not ideal so the below props are not required
+eureka:
+  client:
+    serviceUrl:
+      defaultZone: http://eureka:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: 127.0.0.1 # context is in gateway application yml
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+  tracing:
+    sampling:
+      probability: 1.0 # for zipkin
+    enabled: false # when not working with zipkin
+
+
+server:
+  port: 8080
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      ecomBreaker:
+        registerHealthIndicator: true
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        permittedNumberOfCallsInHalfOpenState: 3
+        waitDurationInHalfOpenState: 10s
+        failureRateThreshold: 50
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        slidingWindowType: count_based
+
+#Security
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://keycloak:8080/realms/ecom-app #now the gateway know where to get the jwt token from and how to validate the same with that of the token came in the request
+# keycloak:8080 is used because localhost can't be accessed when all the services are dockerized even the keycloak, and we are using 8080 of the keycloak as when working with localhost like when we ran the gateway in ide, we mentioned like: "8443:8080" in the docker run command of keycloak at that time so that localhost:8443 will help us access keycloak at 8080 from gateway and now inside docker-compose.yml we have a new keycloak container configuration and the exposure is still "8443:8080" that means we know inside docker network the keycloak runs in 8080 so we are making use of the same as the gateway is also dockerized now and is available in the docker network called backend.

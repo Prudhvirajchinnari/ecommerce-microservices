@@ -1,0 +1,230 @@
+services:
+  postgres:
+    container_name: postgres
+    image: postgres:14
+    environment:
+      POSTGRES_USER: prudhvi
+      POSTGRES_PASSWORD: prudhvi
+      PGDATA: /data/postgres
+    volumes:
+      - postgres:/data/postgres
+#      - ./init-multi-db.sql:/docker-entry-point-initdb.d/init.sql #to create dbs if not present
+    ports:
+      - "5432:5432"
+    networks:
+      - backend
+    restart: unless-stopped
+
+  pgadmin:
+    container_name: pgadmin_container
+    image: dpage/pgadmin4
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-pgadmin4@pgadmin.org}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+    ports:
+      - "5050:80"
+    networks:
+      - backend
+    restart: unless-stopped
+
+  keycloak:
+    container_name: keycloak
+    image: quay.io/keycloak/keycloak:26.8.4
+    ports:
+      - "8443:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    command: [ "start-dev" ]
+    networks:
+      - backend
+
+  mongo:
+    image: mongodb/mongodb-community-server:latest
+    container_name: mongo
+    ports:
+      - "27017:27017"
+    networks:
+      - backend
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - backend
+
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: ZOOKEEPER:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    depends_on:
+      - zookeeper #so that kafka runs after zookeeper
+    networks:
+      - backend
+
+  rabbitmq:
+    container_name: rabbitmq
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"   #Rabbitmq message broker
+      - "15672:15672"  #Rabbitmq management UI(http://localhost:15672)
+    networks:
+      - backend
+    restart: unless-stopped
+
+#  zipkin:
+#    image: openzipkin/zipkin
+#    container_name: zipkin
+#    ports:
+#      - 9411:9411
+#    networks:
+#      - backend
+
+  config-server:
+    build: ./configserver # path of the project so that docker finds the docker file there when docker compose up is done
+    container_name: config-server
+    ports:
+      - 8888:8888
+    networks:
+      - backend
+    environment:
+      - SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS=/config #mounting happened but the config server failed to search for configs for user-service,.. and all so added this property and that failure may have occured because the use of application.yml (where search-locations is not updated to "classpath:/config") by configserver and not the application-docker.yml
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT}
+      - RABBITMQ_USERNAME=${RABBITMQ_USERNAME}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST} #coming from this path's env and goes to ${} field in the application yml and is assigned
+    volumes:
+      - ./configserver/src/main/resources/config:/config  #mounting this path so that "classpath:/config" works under search locations in application-docker.yml of configserver
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "http://localhost:8888/actuator/health" ] #docker runs this command inside the container for every 10s and if this cmd fails after retries also then docker marks this container as unhealthy
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
+  eureka:
+    build: ./eureka
+    container_name: eureka
+    ports:
+      - 8761:8761
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "http://localhost:8761/actuator/health"] #docker runs this command inside the container for every 10s and if this cmd fails after retries also then docker marks this container as unhealthy
+      interval: 10s
+      timeout: 5s
+      retries: 5 #we have these as many other containers are dependent on eureka if these properties are not there docker won't explicitly check if the app inside the container is working or not
+
+  gateway-service:
+    build: ./gateway
+    container_name: gateway
+    ports:
+      - 8080:8080
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker #either we can do this in the main application yml as spring.profiles.active=docker if its a properties file to enable the application-docker.properties/yml file to be active or else we can do here itself and we prefer this here because it can override also in the application yml if the same property is already defined
+    depends_on:
+      - mongo
+      - rabbitmq
+      - eureka
+      - keycloak
+      - config-server #so that this container won't be running until these all runs
+    networks:
+      - backend
+
+  user-service:
+    build: ./user
+    container_name: user-service
+    ports:
+      - 8082:8082
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker #either we can do this in the main application yml as spring.profiles.active=docker if its a properties file to enable the application-docker.properties/yml file to be active or else we can do here itself and we prefer this here because it can override also in the application yml if the same property is already defined
+      - MONGO_URI=${MONGO_URI}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT}
+      - RABBITMQ_USERNAME=${RABBITMQ_USERNAME}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST}
+    depends_on:
+      - mongo
+      - rabbitmq
+      - eureka
+      - keycloak
+      - config-server #so that this container won't be running until these all runs
+    networks:
+      - backend
+
+  product-service:
+    build: ./product
+    container_name: product
+    ports:
+      - 8081:8081
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker #either we can do this in the main application yml as spring.profiles.active=docker if its a properties file to enable the application-docker.properties/yml file to be active or else we can do here itself and we prefer this here because it can override also in the application yml if the same property is already defined
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT}
+      - RABBITMQ_USERNAME=${RABBITMQ_USERNAME}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST}
+    depends_on:
+      - mongo
+      - rabbitmq
+      - eureka
+      - keycloak
+      - config-server #so that this container won't be running until these all runs
+    networks:
+      - backend
+
+  order-service:
+    build: ./order
+    container_name: order
+    ports:
+      - 8083:8083
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker #either we can do this in the main application yml as spring.profiles.active=docker if its a properties file to enable the application-docker.properties/yml file to be active or else we can do here itself and we prefer this here because it can override also in the application yml if the same property is already defined
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT}
+      - RABBITMQ_USERNAME=${RABBITMQ_USERNAME}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST}
+    depends_on:
+      - mongo
+      - rabbitmq
+      - eureka
+      - keycloak
+      - config-server #so that this container won't be running until these all runs
+    networks:
+      - backend
+
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  postgres:
+  pgadmin:
+
+#we can combine the evaluate-prometheus docker compose yml also here but then we'll have to get all those folders also outside the additional and evaluate-prometheus. and have same network for all the containers.
