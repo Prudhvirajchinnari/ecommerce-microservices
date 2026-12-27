@@ -115,5 +115,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: http://keycloak:8080/realms/ecom-app #now the gateway know where to get the jwt token from and how to validate the same with that of the token came in the request
+          issuer-uri: http://localhost:8080/realms/ecom-app #now the gateway know where to get the jwt token from and how to validate the same with that of the token came in the request
+          jwk-set-uri: http://keycloak:8080/realms/ecom-app/protocol/openid-connect/certs # after dockerization of keycloak this property is required
+
 # keycloak:8080 is used because localhost can't be accessed when all the services are dockerized even the keycloak, and we are using 8080 of the keycloak as when working with localhost like when we ran the gateway in ide, we mentioned like: "8443:8080" in the docker run command of keycloak at that time so that localhost:8443 will help us access keycloak at 8080 from gateway and now inside docker-compose.yml we have a new keycloak container configuration and the exposure is still "8443:8080" that means we know inside docker network the keycloak runs in 8080 so we are making use of the same as the gateway is also dockerized now and is available in the docker network called backend.
