@@ -193,4 +193,4 @@ services:
       - 9411:9411
     networks:
       - loki
-      - backend
+      - backend  #when zipkin is also dockerized along with our services otherwise it can detect the services in the same network as it is in which is localhost but now the services are in docker backend network and zipkin is in loki network so...
