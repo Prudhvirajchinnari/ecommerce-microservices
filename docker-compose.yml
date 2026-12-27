@@ -97,6 +97,7 @@ services:
 #      - 9411:9411
 #    networks:
 #      - backend
+#      - loki
 
   config-server:
     build: ./configserver # path of the project so that docker finds the docker file there when docker compose up is done
