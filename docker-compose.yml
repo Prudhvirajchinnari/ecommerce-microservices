@@ -149,6 +149,7 @@ services:
       - config-server #so that this container won't be running until these all runs
     networks:
       - backend
+    restart: on-failure
 
   user-service:
     build: ./user
@@ -171,6 +172,7 @@ services:
       - config-server #so that this container won't be running until these all runs
     networks:
       - backend
+    restart: on-failure
 
   product-service:
     build: ./product
@@ -194,6 +196,7 @@ services:
       - config-server #so that this container won't be running until these all runs
     networks:
       - backend
+    restart: on-failure
 
   order-service:
     build: ./order
@@ -217,6 +220,7 @@ services:
       - config-server #so that this container won't be running until these all runs
     networks:
       - backend
+    restart: on-failure
 
 
 networks:
