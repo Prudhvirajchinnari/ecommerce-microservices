@@ -47,6 +47,10 @@ management:
   tracing:
     sampling:
       probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_URL:http://zipkin:9411/api/v2/spans} #when zipkin is dockerized, if these are not there then gateway tries to connect to the default localhost:9092
+
 
 app:
   message: "Hello Product"
