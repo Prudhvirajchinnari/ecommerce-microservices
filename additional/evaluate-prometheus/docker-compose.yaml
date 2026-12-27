@@ -193,3 +193,4 @@ services:
       - 9411:9411
     networks:
       - loki
+      - backend
