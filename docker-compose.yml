@@ -157,7 +157,7 @@ services:
     build: ./user
     container_name: user-service
     ports:
-      - 8082:8082
+      - 8082:8082  #we can comment these ports exposure to our localhost for product and order services too. so that single entry point access enabled which is through gateway so that we can only access our services through gateway only.
     environment:
       - SPRING_PROFILES_ACTIVE=docker #either we can do this in the main application yml as spring.profiles.active=docker if its a properties file to enable the application-docker.properties/yml file to be active or else we can do here itself and we prefer this here because it can override also in the application yml if the same property is already defined
       - MONGO_URI=${MONGO_URI}
